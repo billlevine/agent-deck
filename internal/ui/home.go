@@ -172,6 +172,7 @@ type Home struct {
 	geminiModelDialog    *GeminiModelDialog    // For selecting Gemini model
 	sessionPickerDialog  *SessionPickerDialog  // For sending output to another session
 	worktreeFinishDialog *WorktreeFinishDialog // For finishing worktree sessions (merge + cleanup)
+	helpBar              *helpBar              // For rendering context-aware keyboard shortcuts
 
 	// Configurable hotkeys
 	hotkeys        map[string]string // action -> configured key
@@ -627,6 +628,7 @@ func NewHomeWithProfileAndMode(profile string) *Home {
 		geminiModelDialog:    NewGeminiModelDialog(),
 		sessionPickerDialog:  NewSessionPickerDialog(),
 		worktreeFinishDialog: NewWorktreeFinishDialog(),
+		helpBar:              newHelpBar(),
 		cursor:               0,
 		initialLoading:       true, // Show splash until sessions load
 		ctx:                  ctx,
@@ -7781,515 +7783,53 @@ func renderSimpleMCPLine(b *strings.Builder, mcpInfo *session.MCPInfo, width int
 	b.WriteString("\n")
 }
 
-// renderHelpBar renders context-aware keyboard shortcuts, adapting to terminal width
+// renderHelpBar renders context-aware keyboard shortcuts, adapting to terminal width.
+// It builds a snapshot of the needed state and delegates to the helpBar renderer.
 func (h *Home) renderHelpBar() string {
-	// Route to appropriate tier based on width
-	switch {
-	case h.width < layoutBreakpointSingle:
-		return h.renderHelpBarTiny()
-	case h.width < 70:
-		return h.renderHelpBarMinimal()
-	case h.width < 100:
-		return h.renderHelpBarCompact()
-	default:
-		return h.renderHelpBarFull()
-	}
+	return h.helpBar.View(h.buildHelpBarState())
 }
 
-// renderHelpBarTiny renders minimal help for very narrow terminals (<50 cols)
-func (h *Home) renderHelpBarTiny() string {
-	borderStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	border := borderStyle.Render(strings.Repeat("─", max(0, h.width)))
-
-	hintStyle := lipgloss.NewStyle().Foreground(ColorComment)
-	helpKey := h.actionKey(hotkeyHelp)
-	var hint string
-	if h.jumpMode {
-		hint = lipgloss.NewStyle().Foreground(ColorYellow).Bold(true).Render("Jump: a-z/esc")
-	} else {
-		hintText := "Help key unbound"
-		if helpKey != "" {
-			hintText = helpKey + " for help"
-		}
-		hint = hintStyle.Render(hintText)
+// buildHelpBarState reads Home fields and builds the snapshot struct
+// that the helpBar renderer needs. This is the only place where Home
+// fields are accessed for help bar rendering.
+func (h *Home) buildHelpBarState() helpBarState {
+	state := helpBarState{
+		Width:       h.width,
+		Hotkeys:     h.hotkeys,
+		JumpMode:    h.jumpMode,
+		JumpBuffer:  h.jumpBuffer,
+		UndoDepth:   len(h.undoStack),
+		PreviewMode: h.previewMode,
 	}
 
-	// Center the hint
-	padding := (h.width - lipgloss.Width(hint)) / 2
-	if padding < 0 {
-		padding = 0
-	}
-	content := strings.Repeat(" ", padding) + hint
-
-	raw := lipgloss.JoinVertical(lipgloss.Left, border, content)
-	return lipgloss.NewStyle().MaxWidth(h.width).Render(raw)
-}
-
-// renderHelpBarMinimal renders keys-only help for narrow terminals (50-69 cols)
-func (h *Home) renderHelpBarMinimal() string {
-	borderStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	border := borderStyle.Render(strings.Repeat("─", max(0, h.width)))
-
-	keyStyle := lipgloss.NewStyle().
-		Foreground(ColorBg).
-		Background(ColorAccent).
-		Bold(true)
-	sepStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	sep := sepStyle.Render(" │ ")
-	renderKeys := func(keys ...string) string {
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			if strings.TrimSpace(key) == "" {
-				continue
-			}
-			parts = append(parts, keyStyle.Render(key))
-		}
-		return strings.Join(parts, " ")
-	}
-
-	// Context-specific keys (left side)
-	var contextKeys string
-	newKey := h.actionKey(hotkeyNewSession)
-	quickKey := h.actionKey(hotkeyQuickCreate)
-	importKey := h.actionKey(hotkeyImport)
-	groupKey := h.actionKey(hotkeyCreateGroup)
-	restartKey := h.actionKey(hotkeyRestart)
-	forkKey := h.actionKey(hotkeyQuickFork)
-	mcpKey := h.actionKey(hotkeyMCPManager)
-	skillsKey := h.actionKey(hotkeySkillsManager)
-	notesKey := h.actionKey(hotkeyEditNotes)
-	if cfg, _ := session.LoadUserConfig(); cfg != nil && !cfg.GetShowNotes() {
-		notesKey = ""
-	}
-	if h.jumpMode {
-		contextKeys = keyStyle.Render("a-z") + " " + keyStyle.Render("esc")
-		if h.jumpBuffer != "" {
-			bufStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			contextKeys = bufStyle.Render(h.jumpBuffer+"…") + " " + contextKeys
-		}
-	} else if len(h.flatItems) == 0 {
-		contextKeys = renderKeys(newKey, quickKey, importKey, groupKey)
-	} else if h.cursor < len(h.flatItems) {
-		item := h.flatItems[h.cursor]
-		if item.Type == session.ItemTypeGroup {
-			contextKeys = renderKeys("⏎", newKey, quickKey, groupKey)
-		} else {
-			contextKeys = renderKeys("⏎", newKey, quickKey, restartKey)
-			if item.Session != nil && item.Session.CanFork() {
-				forkRendered := renderKeys(forkKey)
-				if forkRendered != "" {
-					contextKeys += " " + forkRendered
-				}
-			}
-			if item.Session != nil && (session.IsClaudeCompatible(item.Session.Tool) || item.Session.Tool == "gemini") {
-				mcpRendered := renderKeys(mcpKey)
-				if mcpRendered != "" {
-					contextKeys += " " + mcpRendered
-				}
-			}
-			if item.Session != nil && session.IsClaudeCompatible(item.Session.Tool) {
-				skillsRendered := renderKeys(skillsKey)
-				if skillsRendered != "" {
-					contextKeys += " " + skillsRendered
-				}
-			}
-			notesRendered := renderKeys(notesKey)
-			if notesRendered != "" {
-				contextKeys += " " + notesRendered
-			}
-		}
-	}
-
-	// Global keys (right side)
-	globalStyle := lipgloss.NewStyle().Foreground(ColorComment)
-	globalParts := []string{globalStyle.Render("↑↓")}
-	if key := h.actionKey(hotkeySearch); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeySettings); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeyHelp); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeyQuit); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	globalKeys := strings.Join(globalParts, " ")
-	if contextKeys == "" {
-		contextKeys = globalStyle.Render("No actions bound")
-	}
-
-	// Calculate padding
-	leftPart := contextKeys
-	rightPart := globalKeys
-	padding := h.width - lipgloss.Width(leftPart) - lipgloss.Width(rightPart) - 4
-	if padding < 2 {
-		// Content too wide for one line — drop right part to avoid overflow
-		padding = 2
-		rightPart = ""
-	}
-
-	content := leftPart + sep + strings.Repeat(" ", padding) + rightPart
-	if rightPart == "" {
-		content = leftPart
-	}
-
-	raw := lipgloss.JoinVertical(lipgloss.Left, border, content)
-	return lipgloss.NewStyle().MaxWidth(h.width).Render(raw)
-}
-
-// renderHelpBarCompact renders abbreviated help for medium terminals (70-99 cols)
-func (h *Home) renderHelpBarCompact() string {
-	borderStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	border := borderStyle.Render(strings.Repeat("─", max(0, h.width)))
-
-	sepStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	sep := sepStyle.Render(" │ ")
-	newQuickKey := joinHotkeyLabels(h.actionKey(hotkeyNewSession), h.actionKey(hotkeyQuickCreate))
-
-	// Abbreviated key+short desc
-	var contextHints []string
-	if len(h.flatItems) == 0 {
-		if newQuickKey != "" {
-			contextHints = append(contextHints, h.helpKeyShort(newQuickKey, "New"))
-		}
-		if key := h.actionKey(hotkeyImport); key != "" {
-			contextHints = append(contextHints, h.helpKeyShort(key, "Import"))
-		}
-	} else if h.cursor < len(h.flatItems) {
-		item := h.flatItems[h.cursor]
-		if item.Type == session.ItemTypeGroup {
-			contextHints = append(contextHints, h.helpKeyShort("⏎", "Toggle"))
-			if newQuickKey != "" {
-				contextHints = append(contextHints, h.helpKeyShort(newQuickKey, "New"))
-			}
-		} else {
-			contextHints = append(contextHints, h.helpKeyShort("⏎", "Attach"))
-			if newQuickKey != "" {
-				contextHints = append(contextHints, h.helpKeyShort(newQuickKey, "New"))
-			}
-			if key := h.actionKey(hotkeyRestart); key != "" {
-				contextHints = append(contextHints, h.helpKeyShort(key, "Restart"))
-			}
-			if item.Session != nil && item.Session.CanFork() {
-				if key := h.actionKey(hotkeyQuickFork); key != "" {
-					contextHints = append(contextHints, h.helpKeyShort(key, "Fork"))
-				}
-			}
-			if item.Session != nil && (session.IsClaudeCompatible(item.Session.Tool) || item.Session.Tool == "gemini") {
-				if key := h.actionKey(hotkeyMCPManager); key != "" {
-					contextHints = append(contextHints, h.helpKeyShort(key, "MCP"))
-				}
-				if key := h.actionKey(hotkeyTogglePreview); key != "" {
-					contextHints = append(contextHints, h.helpKeyShort(key, h.previewModeShort()))
-				}
-			}
-			if item.Session != nil && session.IsClaudeCompatible(item.Session.Tool) {
-				if key := h.actionKey(hotkeySkillsManager); key != "" {
-					contextHints = append(contextHints, h.helpKeyShort(key, "Skills"))
-				}
-			}
-			if key := h.actionKey(hotkeyCopyOutput); key != "" {
-				contextHints = append(contextHints, h.helpKeyShort(key, "Copy"))
-			}
-			if key := h.actionKey(hotkeySendOutput); key != "" {
-				contextHints = append(contextHints, h.helpKeyShort(key, "Send"))
-			}
-			if key := h.actionKey(hotkeyEditNotes); key != "" {
-				contextHints = append(contextHints, h.helpKeyShort(key, "Notes"))
-			}
-		}
-	}
-
-	// Show undo hint when undo stack is non-empty
-	if len(h.undoStack) > 0 {
-		if key := h.actionKey(hotkeyUndoDelete); key != "" {
-			contextHints = append(contextHints, h.helpKeyShort(key, "Undo"))
-		}
-	}
-
-	// Jump mode overrides all context hints
-	if h.jumpMode {
-		contextHints = []string{
-			h.helpKeyShort("a-z", "Hint"),
-			h.helpKeyShort("esc", "Cancel"),
-		}
-		if h.jumpBuffer != "" {
-			bufStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			contextHints = append([]string{bufStyle.Render(h.jumpBuffer + "…")}, contextHints...)
-		}
-	}
-
-	// Global hints (abbreviated)
-	globalStyle := lipgloss.NewStyle().Foreground(ColorComment)
-	globalParts := []string{globalStyle.Render("↑↓ Nav")}
-	if key := h.actionKey(hotkeySearch); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeySettings); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeyHelp); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	if key := h.actionKey(hotkeyQuit); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key))
-	}
-	globalHints := strings.Join(globalParts, " ")
-
-	leftPart := strings.Join(contextHints, " ")
-	rightPart := globalHints
-	padding := h.width - lipgloss.Width(leftPart) - lipgloss.Width(rightPart) - 4
-	if padding < 2 {
-		// Content too wide for one line — drop right part to avoid overflow
-		padding = 2
-		rightPart = ""
-	}
-
-	content := leftPart + sep + strings.Repeat(" ", padding) + rightPart
-
-	raw := lipgloss.JoinVertical(lipgloss.Left, border, content)
-	return lipgloss.NewStyle().MaxWidth(h.width).Render(raw)
-}
-
-// helpKeyShort formats a compact keyboard shortcut (no padding)
-func (h *Home) helpKeyShort(key, desc string) string {
-	keyStyle := lipgloss.NewStyle().
-		Foreground(ColorBg).
-		Background(ColorAccent).
-		Bold(true)
-	descStyle := lipgloss.NewStyle().Foreground(ColorText)
-	return keyStyle.Render(key) + descStyle.Render(desc)
-}
-
-// previewModeShort returns a short description of current preview mode for help bar
-func (h *Home) previewModeShort() string {
-	switch h.previewMode {
-	case PreviewModeOutput:
-		return "Out"
-	case PreviewModeAnalytics:
-		return "Stats"
-	default:
-		return "Both"
-	}
-}
-
-// renderHelpBarFull renders context-aware keyboard shortcuts with visual grouping (100+ cols)
-func (h *Home) renderHelpBarFull() string {
-	// Separator style for grouping related actions
-	sepStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	sep := sepStyle.Render(" │ ")
-	newQuickKey := joinHotkeyLabels(h.actionKey(hotkeyNewSession), h.actionKey(hotkeyQuickCreate))
-	renameKey := h.actionKey(hotkeyRename)
-	restartKey := h.actionKey(hotkeyRestart)
-	deleteKey := h.actionKey(hotkeyDelete)
-	closeKey := h.actionKey(hotkeyCloseSession)
-	groupKey := h.actionKey(hotkeyCreateGroup)
-	moveKey := h.actionKey(hotkeyMoveToGroup)
-	mcpKey := h.actionKey(hotkeyMCPManager)
-	skillsKey := h.actionKey(hotkeySkillsManager)
-	previewKey := h.actionKey(hotkeyTogglePreview)
-	forkKeys := joinHotkeyLabels(h.actionKey(hotkeyQuickFork), h.actionKey(hotkeyForkWithOptions))
-	copyKey := h.actionKey(hotkeyCopyOutput)
-	sendKey := h.actionKey(hotkeySendOutput)
-	execShellKey := h.actionKey(hotkeyExecShell)
-	notesKey := h.actionKey(hotkeyEditNotes)
-	if cfg, _ := session.LoadUserConfig(); cfg != nil && !cfg.GetShowNotes() {
-		notesKey = ""
-	}
-	undoKey := h.actionKey(hotkeyUndoDelete)
-
-	// Determine context-specific hints grouped by action type
-	var primaryHints []string   // Main actions (attach, toggle, etc.)
-	var secondaryHints []string // Edit actions (rename, move, delete)
-	var contextTitle string
-
-	if len(h.flatItems) == 0 {
-		contextTitle = "Empty"
-		if newQuickKey != "" {
-			primaryHints = append(primaryHints, h.helpKey(newQuickKey, "New/Quick"))
-		}
-		if key := h.actionKey(hotkeyImport); key != "" {
-			primaryHints = append(primaryHints, h.helpKey(key, "Import"))
-		}
-		if groupKey != "" {
-			primaryHints = append(primaryHints, h.helpKey(groupKey, "Group"))
-		}
-	} else if h.cursor < len(h.flatItems) {
-		item := h.flatItems[h.cursor]
-		if item.Type == session.ItemTypeGroup {
-			contextTitle = "Group"
-			primaryHints = append(primaryHints, h.helpKey("Tab", "Toggle"))
-			if newQuickKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(newQuickKey, "New/Quick"))
-			}
-			if groupKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(groupKey, "Group"))
-			}
-			if renameKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(renameKey, "Rename"))
-			}
-			if deleteKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(deleteKey, "Delete"))
-			}
-		} else {
-			contextTitle = "Session"
-			primaryHints = append(primaryHints, h.helpKey("Enter", "Attach"))
-			if newQuickKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(newQuickKey, "New/Quick"))
-			}
-			if groupKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(groupKey, "Group"))
-			}
-			if restartKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(restartKey, "Restart"))
-			}
-			// Only show fork hints if session has a valid Claude session ID
-			if item.Session != nil && item.Session.CanFork() {
-				if forkKeys != "" {
-					primaryHints = append(primaryHints, h.helpKey(forkKeys, "Fork"))
-				}
-			}
-			// Show MCP Manager and preview mode toggle for Claude and Gemini sessions
-			if item.Session != nil && (session.IsClaudeCompatible(item.Session.Tool) || item.Session.Tool == "gemini") {
-				if mcpKey != "" {
-					primaryHints = append(primaryHints, h.helpKey(mcpKey, "MCP"))
-				}
-				if previewKey != "" {
-					primaryHints = append(primaryHints, h.helpKey(previewKey, h.previewModeShort()))
-				}
-			}
-			if item.Session != nil && session.IsClaudeCompatible(item.Session.Tool) {
-				if skillsKey != "" {
-					primaryHints = append(primaryHints, h.helpKey(skillsKey, "Skills"))
-				}
-			}
-			if item.Session != nil && item.Session.IsSandboxed() {
-				if execShellKey != "" {
-					primaryHints = append(primaryHints, h.helpKey(execShellKey, "Exec"))
-				}
-			}
-			if copyKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(copyKey, "Copy"))
-			}
-			if sendKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(sendKey, "Send"))
-			}
-			if notesKey != "" {
-				primaryHints = append(primaryHints, h.helpKey(notesKey, "Notes"))
-			}
-			if renameKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(renameKey, "Rename"))
-			}
-			if moveKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(moveKey, "Move"))
-			}
-			if deleteKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(deleteKey, "Delete"))
-			}
-			if closeKey != "" {
-				secondaryHints = append(secondaryHints, h.helpKey(closeKey, "Close"))
-			}
-		}
-	}
-
-	// Show undo hint when undo stack is non-empty
-	if len(h.undoStack) > 0 {
-		if undoKey != "" {
-			secondaryHints = append(secondaryHints, h.helpKey(undoKey, "Undo"))
-		}
-	}
-
-	// Jump mode overrides all context hints
-	if h.jumpMode {
-		contextTitle = "Jump"
-		primaryHints = []string{
-			h.helpKey("a-z", "Type hint"),
-			h.helpKey("esc", "Cancel"),
-		}
-		if h.jumpBuffer != "" {
-			bufStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			primaryHints = append([]string{bufStyle.Render(h.jumpBuffer + "…")}, primaryHints...)
-		}
-		secondaryHints = nil
-	}
-
-	// Top border
-	borderStyle := lipgloss.NewStyle().Foreground(ColorBorder)
-	border := borderStyle.Render(strings.Repeat("─", max(0, h.width)))
-
-	// Context indicator with subtle styling
-	ctxStyle := lipgloss.NewStyle().
-		Foreground(ColorPurple).
-		Bold(true)
-	contextLabel := ctxStyle.Render(contextTitle + ":")
-
-	// Build shortcuts line with visual grouping
-	var shortcutsLine string
-	shortcutsLine = strings.Join(primaryHints, " ")
-	if len(secondaryHints) > 0 {
-		shortcutsLine += sep + strings.Join(secondaryHints, " ")
-	}
-
-	// Reload indicator
-	var reloadIndicator string
+	// Read isReloading under lock (eliminates lock in
+	// help bar rendering itself)
 	h.reloadMu.Lock()
-	reloading := h.isReloading
+	state.IsReloading = h.isReloading
 	h.reloadMu.Unlock()
-	if reloading {
-		reloadStyle := lipgloss.NewStyle().
-			Foreground(ColorYellow).
-			Bold(true)
-		reloadIndicator = reloadStyle.Render("⟳ Reloading...")
+
+	// Build cursor item info
+	if h.cursor < len(h.flatItems) {
+		item := h.flatItems[h.cursor]
+		info := &cursorItemInfo{}
+		info.IsGroup = item.Type == session.ItemTypeGroup
+		info.IsSession = item.Type == session.ItemTypeSession
+		if item.Session != nil {
+			info.CanFork = item.Session.CanFork()
+			info.IsClaudeCompat =
+				session.IsClaudeCompatible(item.Session.Tool)
+			info.IsGemini = item.Session.Tool == "gemini"
+			info.IsSandboxed = item.Session.IsSandboxed()
+		}
+		// Resolve ShowNotes once here, not in render
+		info.ShowNotes = true
+		if cfg, _ := session.LoadUserConfig(); cfg != nil {
+			info.ShowNotes = cfg.GetShowNotes()
+		}
+		state.CursorItem = info
 	}
 
-	// Global shortcuts (right side) - more compact with separators
-	globalStyle := lipgloss.NewStyle().Foreground(ColorComment)
-	globalParts := []string{globalStyle.Render("↑↓ Nav")}
-	if key := h.actionKey(hotkeySearch); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key+" Search"))
-	}
-	globalParts = append(globalParts, globalStyle.Render("G Global"))
-	if key := h.actionKey(hotkeySettings); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key+" Settings"))
-	}
-	if key := h.actionKey(hotkeyHelp); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key+" Help"))
-	}
-	if key := h.actionKey(hotkeyQuit); key != "" {
-		globalParts = append(globalParts, globalStyle.Render(key+" Quit"))
-	}
-	globalHints := strings.Join(globalParts, sep)
-
-	// Calculate spacing between left (context) and right (global) portions
-	leftPart := contextLabel + " " + shortcutsLine
-	if reloadIndicator != "" {
-		leftPart = reloadIndicator + sep + leftPart
-	}
-	rightPart := globalHints
-	padding := h.width - lipgloss.Width(leftPart) - lipgloss.Width(rightPart) - spacingNormal
-	if padding < spacingNormal {
-		// Content too wide for one line — drop right part to avoid overflow
-		padding = spacingNormal
-		rightPart = ""
-	}
-
-	helpContent := leftPart + strings.Repeat(" ", padding) + rightPart
-
-	raw := lipgloss.JoinVertical(lipgloss.Left, border, helpContent)
-	return lipgloss.NewStyle().MaxWidth(h.width).Render(raw)
-}
-
-// helpKey formats a keyboard shortcut for the help bar
-func (h *Home) helpKey(key, desc string) string {
-	keyStyle := lipgloss.NewStyle().
-		Foreground(ColorBg).
-		Background(ColorAccent).
-		Bold(true).
-		Padding(0, 1)
-	descStyle := lipgloss.NewStyle().Foreground(ColorText)
-	return keyStyle.Render(key) + " " + descStyle.Render(desc)
+	return state
 }
 
 // renderSessionList renders the left panel with hierarchical session list
