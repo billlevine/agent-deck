@@ -10,9 +10,9 @@ are reviewed, then spawned as slices in
 
 | Status | Count |
 |--------|-------|
-| Pending Review | 6 |
+| Pending Review | 5 |
 | Accepted | 0 |
-| Spawned | 0 |
+| Spawned | 1 |
 | Completed | 0 |
 | **Total** | **6** |
 
@@ -22,31 +22,6 @@ are reviewed, then spawned as slices in
 
 _Candidates under review. Once approved, move to
 Accepted. From there, spawn via `/forge-work`._
-
-### SL-001: Extract help bar rendering
-
-**Status:** `draft`
-
-**Summary:** Extract the 5-tier responsive help bar rendering (~616 lines) into a self-contained module, establishing the extraction pattern for subsequent rendering slices.
-
-**Stories:** ST-004
-
-**Acceptance Criteria:**
-- [ ] Help bar rendering methods extracted to own file with focused struct
-- [ ] All 5 tiers (tiny, minimal, compact, full, base) co-located in new module
-- [ ] Home delegates to help bar module for rendering
-- [ ] Existing tests pass without modification
-- [ ] New unit tests cover help bar rendering in isolation
-
-**Approach:** Move the help bar rendering methods (lines ~7680-8296) to a new `help_bar.go` file with a dedicated struct. The help bar reads hotkey configuration but does not modify state, making this a pure extraction with no mutation risk. Follow the established decomposition pattern (own struct, own View method). This is the smallest rendering domain and serves as the pathfinder extraction that validates the approach for ST-003 and ST-002.
-
-**Blockers:** None
-
-**Estimated Scope:** `Small`
-**Priority:** `High`
-**Depends on:** None
-
----
 
 ### SL-002: Extract session list rendering
 
@@ -217,6 +192,7 @@ _Slices created from this effort._
 
 | ID | Slice | Spawned | Status | Items | Link |
 |----|-------|---------|--------|-------|------|
+| SL-001 | Extract help bar rendering | 2026-03-10 | Requirements | ST-004 | [slice](../../../slices/202603-extract-help-bars/) |
 
 ---
 
