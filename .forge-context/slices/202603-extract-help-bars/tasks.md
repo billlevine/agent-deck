@@ -7,7 +7,7 @@
 
 | ID | Task | Type | Size | Status | Depends On | Notes |
 |----|------|------|------|--------|------------|-------|
-| T0 | Set up Flox environment with Go, golangci-lint, and make | Infra | S | pending | None | Reproducible dev env for build/test/lint |
+| T0 | Set up Flox environment with Go, golangci-lint, and make | Infra | S | done | None | Reproducible dev env for build/test/lint |
 | T1 | Extract help bar to `help_bar.go` with snapshot struct, delegation from Home, and new unit tests | Feature | M | pending | T0 | Single PR: create file, wire delegation, add tests, verify |
 
 ## Task Details
