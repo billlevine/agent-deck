@@ -1,41 +1,10 @@
-# Decision Log: TUI Monolith
+# Decisions: TUI Monolith
 
-Decisions recorded in ADR format. These are effort-level
-decisions that inform slice candidates and spawned slices.
-
----
-
-## Decisions
-
-_No decisions recorded yet._
+Architectural Decision Records for the TUI monolith
+decomposition effort.
 
 ---
 
-<!--
-ADR TEMPLATE - Copy below when adding a decision:
-
-## ADR-NNN: [Title]
-
-**Date:** YYYY-MM-DD
-**Status:** Proposed | Accepted | Deprecated | Superseded by ADR-NNN
-**Deciders:** person1, person2
-
-### Context
-What is the issue motivating this decision?
-
-### Decision
-What are we proposing and/or doing?
-
-### Consequences
-
-**Positive:**
-- [Benefit]
-
-**Negative:**
-- [Trade-off or risk]
-
-**Neutral:**
-- [Other effects]
-
----
--->
+_(No decisions recorded yet. Pending resolution of
+TH-002 (extraction order) and TH-003 (sub-model vs
+function extraction).)_
