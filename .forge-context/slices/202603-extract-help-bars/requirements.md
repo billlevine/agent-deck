@@ -10,7 +10,7 @@ initiative.
 ## Success Criteria
 
 - [ ] Help bar rendering methods extracted to own file with focused struct
-- [ ] All 5 tiers (tiny, minimal, compact, full, base) co-located in new module
+- [ ] All 4 tiers (tiny, minimal, compact, full) co-located in new module
 - [ ] Home delegates to help bar module for rendering
 - [ ] Existing tests pass without modification
 - [ ] New unit tests cover help bar rendering in isolation
@@ -19,7 +19,7 @@ initiative.
 
 ### In Scope
 
-- Move help bar rendering methods (lines ~7680-8296) to a new `help_bar.go`
+- Move help bar rendering methods (lines ~7784-8293) to a new `help_bar.go`
 - Create a dedicated struct for help bar state/config
 - Home delegates to the help bar module's View/Render method
 - Unit tests for the extracted module
